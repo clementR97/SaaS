@@ -1,6 +1,7 @@
 // @ts-nocheck — Edge Function Deno (Supabase) : l'IDE ne résout pas les types Deno ni les imports HTTP
-// Edge Function : synchronise les réservations (bookings) avec Google Calendar.
-// Déclenchée par des Database Webhooks Supabase sur INSERT/UPDATE de la table bookings.
+// DEPRECATED : remplacé par le flux ICS (`calendar-ics` + onglet admin Calendar sync).
+// Conservé uniquement pour référence / migration. Ne plus déployer ni créer de webhook.
+// Ancien flux : synchronise les réservations (bookings) avec Google Calendar via compte de service.
 // Variables d'environnement requises : GOOGLE_SERVICE_ACCOUNT_JSON, CALENDAR_ID, SUPABASE_SERVICE_ROLE_KEY, (optionnel) WEBHOOK_SECRET
 
 const corsHeaders = {

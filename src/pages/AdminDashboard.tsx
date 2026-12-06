@@ -32,9 +32,15 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import ServicesConfigForm from "@/components/ServicesConfigForm";
-import { LogOut, Calendar, Settings, LayoutGrid, KeyRound } from "lucide-react";
+import { LogOut, Calendar, Settings, LayoutGrid, KeyRound, RefreshCw, Copy, Link2 } from "lucide-react";
 import { Seo } from "@/components/Seo";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  createCalendarToken,
+  feedUrlFromToken,
+  listCalendarTokens,
+  revokeCalendarToken,
+} from "@/lib/calendarSync";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -175,7 +181,7 @@ export default function AdminDashboard() {
 
       <main className="container mx-auto px-4 py-6">
         <Tabs defaultValue="reservations" className="space-y-4">
-          <TabsList className="grid w-full max-w-3xl grid-cols-2 sm:grid-cols-4 gap-1 h-auto p-1">
+          <TabsList className="grid w-full max-w-4xl grid-cols-2 sm:grid-cols-5 gap-1 h-auto p-1">
             <TabsTrigger value="reservations" className="gap-1.5 font-body text-xs sm:text-sm px-2 py-2">
               <Calendar className="h-4 w-4 shrink-0" /> <span className="truncate">Réservations</span>
             </TabsTrigger>
@@ -184,6 +190,9 @@ export default function AdminDashboard() {
             </TabsTrigger>
             <TabsTrigger value="services" className="gap-1.5 font-body text-xs sm:text-sm px-2 py-2">
               <LayoutGrid className="h-4 w-4 shrink-0" /> <span className="truncate">Cartes services</span>
+            </TabsTrigger>
+            <TabsTrigger value="calendarSync" className="gap-1.5 font-body text-xs sm:text-sm px-2 py-2">
+              <RefreshCw className="h-4 w-4 shrink-0" /> <span className="truncate">Calendar sync</span>
             </TabsTrigger>
             <TabsTrigger value="account" className="gap-1.5 font-body text-xs sm:text-sm px-2 py-2">
               <KeyRound className="h-4 w-4 shrink-0" /> <span className="truncate">Compte</span>
@@ -264,6 +273,10 @@ export default function AdminDashboard() {
 
           <TabsContent value="services">
             <ServicesConfigForm />
+          </TabsContent>
+
+          <TabsContent value="calendarSync">
+            <CalendarSyncCard />
           </TabsContent>
 
           <TabsContent value="account">
@@ -352,6 +365,163 @@ export default function AdminDashboard() {
 }
 
 const MIN_ADMIN_PASSWORD_LEN = 6;
+
+type CalendarTokenRow = {
+  id: string;
+  label: string | null;
+  created_at: string;
+  revoked_at: string | null;
+  token: string;
+};
+
+function CalendarSyncCard() {
+  const [tokens, setTokens] = useState<CalendarTokenRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [message, setMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+  const [latestUrl, setLatestUrl] = useState<string | null>(null);
+
+  const loadTokens = async () => {
+    setLoading(true);
+    try {
+      const rows = await listCalendarTokens();
+      setTokens(rows as CalendarTokenRow[]);
+    } catch (e) {
+      setMessage({ type: "error", text: (e as Error).message ?? "Chargement impossible." });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadTokens();
+  }, []);
+
+  const handleGenerate = async () => {
+    setMessage(null);
+    setGenerating(true);
+    try {
+      const result = await createCalendarToken();
+      setLatestUrl(result.feedUrl);
+      setMessage({
+        type: "ok",
+        text: "Lien généré. Copiez-le puis ajoutez-le dans Google Calendar (Ajouter par URL).",
+      });
+      await loadTokens();
+    } catch (e) {
+      setMessage({ type: "error", text: (e as Error).message ?? "Génération impossible." });
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const copyUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setMessage({ type: "ok", text: "Lien copié dans le presse-papiers." });
+    } catch {
+      setMessage({ type: "error", text: "Impossible de copier automatiquement — sélectionnez le lien manuellement." });
+    }
+  };
+
+  const handleRevoke = async (id: string) => {
+    setMessage(null);
+    try {
+      await revokeCalendarToken(id);
+      if (latestUrl?.includes(tokens.find((t) => t.id === id)?.token ?? "")) {
+        setLatestUrl(null);
+      }
+      setMessage({ type: "ok", text: "Lien révoqué." });
+      await loadTokens();
+    } catch (e) {
+      setMessage({ type: "error", text: (e as Error).message ?? "Révocation impossible." });
+    }
+  };
+
+  const activeTokens = tokens.filter((t) => !t.revoked_at);
+
+  return (
+    <div className="space-y-6 max-w-2xl">
+      <Card>
+        <CardHeader>
+          <CardTitle className="font-display flex items-center gap-2">
+            <Link2 className="h-5 w-5" /> Synchronisation calendrier (ICS)
+          </CardTitle>
+          <CardDescription>
+            Plus besoin d’OAuth Google. Générez un lien secret : Google Calendar, Apple ou Outlook
+            l’interrogent périodiquement pour récupérer les rendez-vous à venir.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <ol className="list-decimal list-inside space-y-1 text-sm font-body text-muted-foreground">
+            <li>Cliquez sur « Générer un lien ».</li>
+            <li>Dans Google Calendar : Paramètres → Ajouter un agenda → Depuis une URL.</li>
+            <li>Collez le lien généré. Le calendrier se mettra à jour automatiquement (souvent sous 12–24 h).</li>
+          </ol>
+          <Button onClick={() => void handleGenerate()} disabled={generating} className="font-body gap-2">
+            <RefreshCw className={`h-4 w-4 ${generating ? "animate-spin" : ""}`} />
+            {generating ? "Génération…" : "Générer un lien"}
+          </Button>
+          {latestUrl && (
+            <div className="rounded-md border bg-muted/40 p-3 space-y-2">
+              <p className="text-xs font-body text-muted-foreground">Nouveau lien (gardez-le secret) :</p>
+              <p className="font-mono text-xs break-all">{latestUrl}</p>
+              <Button variant="outline" size="sm" className="font-body gap-2" onClick={() => void copyUrl(latestUrl)}>
+                <Copy className="h-3.5 w-3.5" /> Copier le lien
+              </Button>
+            </div>
+          )}
+          {message && (
+            <p className={`text-sm font-body ${message.type === "ok" ? "text-green-600" : "text-destructive"}`}>
+              {message.text}
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="font-display text-base">Liens actifs</CardTitle>
+          <CardDescription>Révoquez un lien s’il a fuité ou n’est plus utilisé.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <p className="font-body text-muted-foreground text-sm">Chargement…</p>
+          ) : activeTokens.length === 0 ? (
+            <p className="font-body text-muted-foreground text-sm">Aucun lien actif pour le moment.</p>
+          ) : (
+            <ul className="space-y-3">
+              {activeTokens.map((t) => {
+                const url = feedUrlFromToken(t.token);
+                return (
+                  <li key={t.id} className="rounded-md border p-3 space-y-2">
+                    <p className="font-mono text-xs break-all text-muted-foreground">{url}</p>
+                    <p className="text-xs font-body text-muted-foreground">
+                      Créé le {new Date(t.created_at).toLocaleString("fr-FR")}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button variant="outline" size="sm" className="font-body gap-1.5" onClick={() => void copyUrl(url)}>
+                        <Copy className="h-3.5 w-3.5" /> Copier
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="font-body text-destructive"
+                        onClick={() => void handleRevoke(t.id)}
+                      >
+                        Révoquer
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
 
 function AdminPasswordCard() {
   const [currentPassword, setCurrentPassword] = useState("");
