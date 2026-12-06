@@ -27,6 +27,20 @@ const AdminLogin = () => {
 
   useEffect(() => {
     if (!supabase) return;
+
+    // Liens e-mail Auth (invite / recovery) : tokens dans le hash ou query
+    const fromHash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const fromQuery = new URLSearchParams(window.location.search);
+    const linkType = fromHash.get("type") ?? fromQuery.get("type");
+    if (linkType === "invite" || linkType === "recovery" || linkType === "signup") {
+      setView("recovery");
+      setInfo(
+        linkType === "invite"
+          ? "Invitation acceptée. Choisissez votre mot de passe pour activer le compte."
+          : null,
+      );
+    }
+
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event) => {
@@ -34,6 +48,12 @@ const AdminLogin = () => {
         setView("recovery");
         setError(null);
         setInfo(null);
+      }
+      // Après clic sur « Send invitation », Supabase connecte l’utilisateur puis on force le choix du MDP
+      if (event === "SIGNED_IN" && (linkType === "invite" || linkType === "signup")) {
+        setView("recovery");
+        setError(null);
+        setInfo("Invitation acceptée. Choisissez votre mot de passe pour activer le compte.");
       }
     });
     return () => subscription.unsubscribe();
