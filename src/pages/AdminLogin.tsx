@@ -32,28 +32,33 @@ const AdminLogin = () => {
     const fromHash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     const fromQuery = new URLSearchParams(window.location.search);
     const linkType = fromHash.get("type") ?? fromQuery.get("type");
-    if (linkType === "invite" || linkType === "recovery" || linkType === "signup") {
+    const openPasswordForm = (invite: boolean) => {
       setView("recovery");
+      setError(null);
       setInfo(
-        linkType === "invite"
+        invite
           ? "Invitation acceptée. Choisissez votre mot de passe pour activer le compte."
           : null,
       );
+    };
+
+    if (linkType === "invite" || linkType === "recovery" || linkType === "signup") {
+      openPasswordForm(linkType === "invite" || linkType === "signup");
     }
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((event) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "PASSWORD_RECOVERY") {
-        setView("recovery");
-        setError(null);
-        setInfo(null);
+        openPasswordForm(false);
+        return;
       }
-      // Après clic sur « Send invitation », Supabase connecte l’utilisateur puis on force le choix du MDP
-      if (event === "SIGNED_IN" && (linkType === "invite" || linkType === "signup")) {
-        setView("recovery");
-        setError(null);
-        setInfo("Invitation acceptée. Choisissez votre mot de passe pour activer le compte.");
+      // Après « Send invitation », Supabase connecte l’utilisateur → formulaire MDP
+      if (event === "SIGNED_IN" || event === "USER_UPDATED") {
+        const invitedAt = (session?.user as { invited_at?: string } | undefined)?.invited_at;
+        if (linkType === "invite" || linkType === "signup" || invitedAt) {
+          openPasswordForm(true);
+        }
       }
     });
     return () => subscription.unsubscribe();
